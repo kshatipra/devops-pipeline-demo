@@ -1,0 +1,40 @@
+name: pipeline
+on: [push, pull_request]
+
+# Each job waits for the one before it. If one fails, the rest does not run.
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest
+
+  deploy-check:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./tests/test_deploy.sh
+
+  publish:
+    needs: deploy-check
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Upload the image to the GitHub registry
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker build --build-arg VERSION="$GITHUB_SHA" --tag "$IMAGE" .
+          docker push "$IMAGE"
